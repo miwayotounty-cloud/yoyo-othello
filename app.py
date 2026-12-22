@@ -4,55 +4,122 @@ import sqlite3
 import threading
 from flask import Flask, jsonify, request, send_from_directory, session
 
+try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+except ImportError:
+    psycopg2 = None
+    RealDictCursor = None
+
 app = Flask(__name__, static_folder='.')
 app.secret_key = os.environ.get('SECRET_KEY', 'yoyo-othello-secret-change-me')
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'yoyo-admin')
 YOYO_API_KEY = os.environ.get('YOYO_API_KEY', 'yoyo-sync-key-change-me')
+DATABASE_URL = (os.environ.get('DATABASE_URL') or '').strip()
 DB_PATH = os.environ.get('DB_PATH', 'othello.db')
 COST_PER_MOVE = 100
 
 lock = threading.Lock()
+USE_PG = bool(DATABASE_URL)
 
 
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+def _pg_sql(sql: str) -> str:
+    return sql.replace('?', '%s')
+
+
+class DBConn:
+    def __init__(self):
+        if USE_PG:
+            if psycopg2 is None:
+                raise RuntimeError('psycopg2-binary がインストールされていません。')
+            self.conn = psycopg2.connect(DATABASE_URL, sslmode='require')
+            self.is_pg = True
+        else:
+            self.conn = sqlite3.connect(DB_PATH)
+            self.conn.row_factory = sqlite3.Row
+            self.is_pg = False
+
+    def execute(self, sql: str, params=()):
+        if self.is_pg:
+            cur = self.conn.cursor(cursor_factory=RealDictCursor)
+            cur.execute(_pg_sql(sql), params)
+            return cur
+        return self.conn.execute(sql, params)
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type:
+            self.conn.rollback()
+        self.close()
 
 
 def init_db():
-    with get_db() as conn:
-        conn.execute('''
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT UNIQUE NOT NULL,
-                pin TEXT UNIQUE NOT NULL,
-                points INTEGER DEFAULT 0,
-                free_moves INTEGER DEFAULT 0,
-                pin_claimed INTEGER DEFAULT 1,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-        cols = {r['name'] for r in conn.execute('PRAGMA table_info(users)').fetchall()}
-        if 'pin_claimed' not in cols:
-            conn.execute('ALTER TABLE users ADD COLUMN pin_claimed INTEGER DEFAULT 1')
+    with DBConn() as db:
+        if db.is_pg:
+            db.execute('''
+                CREATE TABLE IF NOT EXISTS othello_users (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT UNIQUE NOT NULL,
+                    pin TEXT UNIQUE NOT NULL,
+                    points INTEGER DEFAULT 0,
+                    free_moves INTEGER DEFAULT 0,
+                    pin_claimed INTEGER DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            db.execute('''
+                ALTER TABLE othello_users
+                ADD COLUMN IF NOT EXISTS pin_claimed INTEGER DEFAULT 1
+            ''')
+            db.execute('''
+                CREATE TABLE IF NOT EXISTS othello_game_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    board TEXT NOT NULL,
+                    turn TEXT NOT NULL,
+                    last_actor TEXT DEFAULT '',
+                    message TEXT DEFAULT '対局開始！黒の番です。'
+                )
+            ''')
+        else:
+            db.execute('''
+                CREATE TABLE IF NOT EXISTS othello_users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT UNIQUE NOT NULL,
+                    pin TEXT UNIQUE NOT NULL,
+                    points INTEGER DEFAULT 0,
+                    free_moves INTEGER DEFAULT 0,
+                    pin_claimed INTEGER DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            cols = {r['name'] for r in db.execute('PRAGMA table_info(othello_users)').fetchall()}
+            if 'pin_claimed' not in cols:
+                db.execute('ALTER TABLE othello_users ADD COLUMN pin_claimed INTEGER DEFAULT 1')
+            db.execute('''
+                CREATE TABLE IF NOT EXISTS othello_game_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    board TEXT NOT NULL,
+                    turn TEXT NOT NULL,
+                    last_actor TEXT DEFAULT '',
+                    message TEXT DEFAULT '対局開始！黒の番です。'
+                )
+            ''')
 
-        conn.execute('''
-            CREATE TABLE IF NOT EXISTS game_state (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                board TEXT NOT NULL,
-                turn TEXT NOT NULL,
-                last_actor TEXT DEFAULT '',
-                message TEXT DEFAULT '対局開始！黒の番です。'
-            )
-        ''')
-        row = conn.execute('SELECT id FROM game_state WHERE id = 1').fetchone()
+        row = db.execute('SELECT id FROM othello_game_state WHERE id = 1').fetchone()
         if not row:
-            conn.execute(
-                'INSERT INTO game_state (id, board, turn, last_actor, message) VALUES (1, ?, ?, ?, ?)',
+            db.execute(
+                'INSERT INTO othello_game_state (id, board, turn, last_actor, message) VALUES (1, ?, ?, ?, ?)',
                 (initial_board_str(), 'B', '', '対局開始！黒（あなた）の番です。')
             )
-        conn.commit()
+        db.commit()
 
 
 def initial_board_str():
@@ -109,8 +176,8 @@ def count_stones(board):
     return b_cnt, w_cnt
 
 
-def generate_unique_pin(conn):
-    used = {row['pin'] for row in conn.execute('SELECT pin FROM users').fetchall()}
+def generate_unique_pin(db):
+    used = {row['pin'] for row in db.execute('SELECT pin FROM othello_users').fetchall()}
     if len(used) >= 10000:
         return None
     for _ in range(500):
@@ -138,14 +205,14 @@ def index_admin():
 # --- 状態取得 ---
 @app.route('/api/state', methods=['GET'])
 def api_state():
-    with get_db() as conn:
-        g = conn.execute('SELECT * FROM game_state WHERE id = 1').fetchone()
+    with DBConn() as db:
+        g = db.execute('SELECT * FROM othello_game_state WHERE id = 1').fetchone()
         board = str_to_board(g['board'])
         b_cnt, w_cnt = count_stones(board)
         user_info = None
         if session.get('user_id'):
-            u = conn.execute(
-                'SELECT id, name, pin, points, free_moves FROM users WHERE id = ?',
+            u = db.execute(
+                'SELECT id, name, pin, points, free_moves FROM othello_users WHERE id = ?',
                 (session['user_id'],)
             ).fetchone()
             if u:
@@ -177,9 +244,9 @@ def api_register():
     if pin and (len(pin) != 4 or not pin.isdigit()):
         return jsonify({'error': 'PINは半角数字4桁で入力するか、空欄（自動発行）にしてください。'}), 400
 
-    with lock, get_db() as conn:
-        existing = conn.execute(
-            'SELECT id, pin, pin_claimed FROM users WHERE name = ?',
+    with lock, DBConn() as db:
+        existing = db.execute(
+            'SELECT id, pin, pin_claimed FROM othello_users WHERE name = ?',
             (name,)
         ).fetchone()
 
@@ -189,40 +256,48 @@ def api_register():
 
             # ヨヨが仮発行しただけの状態 → 初回だけ本人がPINを確定できる
             if not pin:
-                new_pin = generate_unique_pin(conn)
+                new_pin = generate_unique_pin(db)
                 if not new_pin:
                     return jsonify({'error': 'PINの空きがありません。'}), 500
             else:
-                conflict = conn.execute(
-                    'SELECT id FROM users WHERE pin = ? AND id != ?',
+                conflict = db.execute(
+                    'SELECT id FROM othello_users WHERE pin = ? AND id != ?',
                     (pin, existing['id'])
                 ).fetchone()
                 if conflict:
                     return jsonify({'error': 'その4桁PINは他の人と被っています。別の4桁にするか空欄で自動発行してください。'}), 409
                 new_pin = pin
 
-            conn.execute(
-                'UPDATE users SET pin = ?, pin_claimed = 1 WHERE id = ?',
+            db.execute(
+                'UPDATE othello_users SET pin = ?, pin_claimed = 1 WHERE id = ?',
                 (new_pin, existing['id'])
             )
-            conn.commit()
+            db.commit()
             session['user_id'] = existing['id']
             return jsonify({'ok': True, 'name': name, 'pin': new_pin, 'claimed': True})
 
         if not pin:
-            pin = generate_unique_pin(conn)
+            pin = generate_unique_pin(db)
             if not pin:
                 return jsonify({'error': 'PINの空きがありません。'}), 500
         else:
-            if conn.execute('SELECT id FROM users WHERE pin = ?', (pin,)).fetchone():
+            if db.execute('SELECT id FROM othello_users WHERE pin = ?', (pin,)).fetchone():
                 return jsonify({'error': 'その4桁PINは他の人と被っています。別の4桁にするか空欄で自動発行してください。'}), 409
 
-        cur = conn.execute(
-            'INSERT INTO users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, 0, 0, 1)',
-            (name, pin)
-        )
-        conn.commit()
-        session['user_id'] = cur.lastrowid
+        if db.is_pg:
+            row = db.execute(
+                'INSERT INTO othello_users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, 0, 0, 1) RETURNING id',
+                (name, pin)
+            ).fetchone()
+            new_id = row['id']
+        else:
+            cur = db.execute(
+                'INSERT INTO othello_users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, 0, 0, 1)',
+                (name, pin)
+            )
+            new_id = cur.lastrowid
+        db.commit()
+        session['user_id'] = new_id
         return jsonify({'ok': True, 'name': name, 'pin': pin, 'claimed': False})
 
 
@@ -234,9 +309,9 @@ def api_login():
     if not name or not pin:
         return jsonify({'error': 'ニックネームと4桁PINを入力してください。'}), 400
 
-    with get_db() as conn:
-        u = conn.execute(
-            'SELECT id, name, pin, points, free_moves FROM users WHERE name = ? AND pin = ?',
+    with DBConn() as db:
+        u = db.execute(
+            'SELECT id, name, pin, points, free_moves FROM othello_users WHERE name = ? AND pin = ?',
             (name, pin)
         ).fetchone()
         if not u:
@@ -272,9 +347,9 @@ def api_admin_logout():
 def api_admin_users():
     if not session.get('is_admin'):
         return jsonify({'error': '管理者ログインが必要です。'}), 403
-    with get_db() as conn:
-        rows = conn.execute(
-            'SELECT id, name, pin, points, free_moves, pin_claimed, created_at FROM users ORDER BY id DESC'
+    with DBConn() as db:
+        rows = db.execute(
+            'SELECT id, name, pin, points, free_moves, pin_claimed, created_at FROM othello_users ORDER BY id DESC'
         ).fetchall()
         return jsonify({'users': [dict(r) for r in rows]})
 
@@ -288,17 +363,17 @@ def api_admin_user_update():
     add_points = int(data.get('add_points') or 0)
     add_free = int(data.get('add_free') or 0)
 
-    with get_db() as conn:
-        u = conn.execute('SELECT * FROM users WHERE id = ?', (user_id,)).fetchone()
+    with DBConn() as db:
+        u = db.execute('SELECT * FROM othello_users WHERE id = ?', (user_id,)).fetchone()
         if not u:
             return jsonify({'error': 'ユーザーが見つかりません。'}), 404
         new_points = max(0, u['points'] + add_points)
         new_free = max(0, u['free_moves'] + add_free)
-        conn.execute(
-            'UPDATE users SET points = ?, free_moves = ? WHERE id = ?',
+        db.execute(
+            'UPDATE othello_users SET points = ?, free_moves = ? WHERE id = ?',
             (new_points, new_free, user_id)
         )
-        conn.commit()
+        db.commit()
         return jsonify({'ok': True, 'points': new_points, 'free_moves': new_free})
 
 
@@ -306,12 +381,12 @@ def api_admin_user_update():
 def api_admin_reset():
     if not session.get('is_admin'):
         return jsonify({'error': '管理者ログインが必要です。'}), 403
-    with lock, get_db() as conn:
-        conn.execute(
-            'UPDATE game_state SET board = ?, turn = ?, last_actor = ?, message = ? WHERE id = 1',
+    with lock, DBConn() as db:
+        db.execute(
+            'UPDATE othello_game_state SET board = ?, turn = ?, last_actor = ?, message = ? WHERE id = 1',
             (initial_board_str(), 'B', '', '盤面をリセットしました。黒（あなた）の番です。')
         )
-        conn.commit()
+        db.commit()
     return jsonify({'ok': True})
 
 
@@ -327,24 +402,23 @@ def api_yoyo_sync():
     if not name:
         return jsonify({'error': 'name は必須です。'}), 400
 
-    # mode: 'add'（加算）または 'set'（上書き）
     mode = data.get('mode', 'add')
     points = data.get('points')
     free_moves = data.get('free_moves')
 
-    with lock, get_db() as conn:
-        u = conn.execute('SELECT * FROM users WHERE name = ?', (name,)).fetchone()
+    with lock, DBConn() as db:
+        u = db.execute('SELECT * FROM othello_users WHERE name = ?', (name,)).fetchone()
         if not u:
-            pin = generate_unique_pin(conn)
+            pin = generate_unique_pin(db)
             if not pin:
                 return jsonify({'error': 'PINの空きがありません。'}), 500
             init_pts = max(0, int(points or 0))
             init_free = max(0, int(free_moves or 0))
-            conn.execute(
-                'INSERT INTO users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, ?, ?, 0)',
+            db.execute(
+                'INSERT INTO othello_users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, ?, ?, 0)',
                 (name, pin, init_pts, init_free)
             )
-            conn.commit()
+            db.commit()
             return jsonify({
                 'ok': True, 'created': True, 'name': name, 'pin': pin,
                 'points': init_pts, 'free_moves': init_free, 'pin_claimed': 0
@@ -357,11 +431,11 @@ def api_yoyo_sync():
         if free_moves is not None:
             new_free = max(0, int(free_moves) if mode == 'set' else u['free_moves'] + int(free_moves))
 
-        conn.execute(
-            'UPDATE users SET points = ?, free_moves = ? WHERE id = ?',
+        db.execute(
+            'UPDATE othello_users SET points = ?, free_moves = ? WHERE id = ?',
             (new_pts, new_free, u['id'])
         )
-        conn.commit()
+        db.commit()
         return jsonify({
             'ok': True, 'created': False, 'name': name, 'pin': u['pin'],
             'points': new_pts, 'free_moves': new_free, 'pin_claimed': int(u['pin_claimed'] or 0)
@@ -377,8 +451,8 @@ def api_move():
     if not (isinstance(r, int) and isinstance(c, int) and 0 <= r < 8 and 0 <= c < 8):
         return jsonify({'error': '無効なマスです。'}), 400
 
-    with lock, get_db() as conn:
-        g = conn.execute('SELECT * FROM game_state WHERE id = 1').fetchone()
+    with lock, DBConn() as db:
+        g = db.execute('SELECT * FROM othello_game_state WHERE id = 1').fetchone()
         turn = g['turn']
         board = str_to_board(g['board'])
 
@@ -398,14 +472,14 @@ def api_move():
             uid = session.get('user_id')
             if not uid:
                 return jsonify({'error': '白を打つにはニックネーム＋4桁PINで参加してください。'}), 401
-            u = conn.execute('SELECT * FROM users WHERE id = ?', (uid,)).fetchone()
+            u = db.execute('SELECT * FROM othello_users WHERE id = ?', (uid,)).fetchone()
             if not u:
                 return jsonify({'error': 'ユーザー情報が見つかりません。'}), 401
             if u['free_moves'] > 0:
-                conn.execute('UPDATE users SET free_moves = free_moves - 1 WHERE id = ?', (uid,))
+                db.execute('UPDATE othello_users SET free_moves = free_moves - 1 WHERE id = ?', (uid,))
                 actor_name = f"{u['name']}（無料枠）"
             elif u['points'] >= COST_PER_MOVE:
-                conn.execute('UPDATE users SET points = points - ? WHERE id = ?', (COST_PER_MOVE, uid))
+                db.execute('UPDATE othello_users SET points = points - ? WHERE id = ?', (COST_PER_MOVE, uid))
                 actor_name = f"{u['name']}（{COST_PER_MOVE}pt）"
             else:
                 return jsonify({'error': f'ポイントが足りません（1手{COST_PER_MOVE}ptまたは無料枠1回が必要です）。'}), 400
@@ -428,11 +502,11 @@ def api_move():
             turn_label = '黒（あなた）' if next_turn == 'B' else '白（みんなの番）'
             msg = f"{actor_name} が打ちました！次は {turn_label} です。"
 
-        conn.execute(
-            'UPDATE game_state SET board = ?, turn = ?, last_actor = ?, message = ? WHERE id = 1',
+        db.execute(
+            'UPDATE othello_game_state SET board = ?, turn = ?, last_actor = ?, message = ? WHERE id = 1',
             (board_to_str(board), next_turn, actor_name, msg)
         )
-        conn.commit()
+        db.commit()
         return jsonify({'ok': True, 'message': msg})
 
 
