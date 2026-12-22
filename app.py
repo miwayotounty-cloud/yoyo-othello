@@ -29,9 +29,14 @@ def init_db():
                 pin TEXT UNIQUE NOT NULL,
                 points INTEGER DEFAULT 0,
                 free_moves INTEGER DEFAULT 0,
+                pin_claimed INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
+        cols = {r['name'] for r in conn.execute('PRAGMA table_info(users)').fetchall()}
+        if 'pin_claimed' not in cols:
+            conn.execute('ALTER TABLE users ADD COLUMN pin_claimed INTEGER DEFAULT 1')
+
         conn.execute('''
             CREATE TABLE IF NOT EXISTS game_state (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -172,9 +177,37 @@ def api_register():
     if pin and (len(pin) != 4 or not pin.isdigit()):
         return jsonify({'error': 'PINは半角数字4桁で入力するか、空欄（自動発行）にしてください。'}), 400
 
-    with get_db() as conn:
-        if conn.execute('SELECT id FROM users WHERE name = ?', (name,)).fetchone():
-            return jsonify({'error': 'そのニックネームは既に登録されています。ログインしてください。'}), 409
+    with lock, get_db() as conn:
+        existing = conn.execute(
+            'SELECT id, pin, pin_claimed FROM users WHERE name = ?',
+            (name,)
+        ).fetchone()
+
+        if existing:
+            if int(existing['pin_claimed'] or 0) == 1:
+                return jsonify({'error': 'そのニックネームは既に登録されています。ログインしてください。'}), 409
+
+            # ヨヨが仮発行しただけの状態 → 初回だけ本人がPINを確定できる
+            if not pin:
+                new_pin = generate_unique_pin(conn)
+                if not new_pin:
+                    return jsonify({'error': 'PINの空きがありません。'}), 500
+            else:
+                conflict = conn.execute(
+                    'SELECT id FROM users WHERE pin = ? AND id != ?',
+                    (pin, existing['id'])
+                ).fetchone()
+                if conflict:
+                    return jsonify({'error': 'その4桁PINは他の人と被っています。別の4桁にするか空欄で自動発行してください。'}), 409
+                new_pin = pin
+
+            conn.execute(
+                'UPDATE users SET pin = ?, pin_claimed = 1 WHERE id = ?',
+                (new_pin, existing['id'])
+            )
+            conn.commit()
+            session['user_id'] = existing['id']
+            return jsonify({'ok': True, 'name': name, 'pin': new_pin, 'claimed': True})
 
         if not pin:
             pin = generate_unique_pin(conn)
@@ -185,12 +218,12 @@ def api_register():
                 return jsonify({'error': 'その4桁PINは他の人と被っています。別の4桁にするか空欄で自動発行してください。'}), 409
 
         cur = conn.execute(
-            'INSERT INTO users (name, pin, points, free_moves) VALUES (?, ?, 0, 0)',
+            'INSERT INTO users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, 0, 0, 1)',
             (name, pin)
         )
         conn.commit()
         session['user_id'] = cur.lastrowid
-        return jsonify({'ok': True, 'name': name, 'pin': pin})
+        return jsonify({'ok': True, 'name': name, 'pin': pin, 'claimed': False})
 
 
 @app.route('/api/login', methods=['POST'])
@@ -241,7 +274,7 @@ def api_admin_users():
         return jsonify({'error': '管理者ログインが必要です。'}), 403
     with get_db() as conn:
         rows = conn.execute(
-            'SELECT id, name, pin, points, free_moves, created_at FROM users ORDER BY id DESC'
+            'SELECT id, name, pin, points, free_moves, pin_claimed, created_at FROM users ORDER BY id DESC'
         ).fetchall()
         return jsonify({'users': [dict(r) for r in rows]})
 
@@ -308,11 +341,14 @@ def api_yoyo_sync():
             init_pts = max(0, int(points or 0))
             init_free = max(0, int(free_moves or 0))
             conn.execute(
-                'INSERT INTO users (name, pin, points, free_moves) VALUES (?, ?, ?, ?)',
+                'INSERT INTO users (name, pin, points, free_moves, pin_claimed) VALUES (?, ?, ?, ?, 0)',
                 (name, pin, init_pts, init_free)
             )
             conn.commit()
-            return jsonify({'ok': True, 'created': True, 'name': name, 'pin': pin, 'points': init_pts, 'free_moves': init_free})
+            return jsonify({
+                'ok': True, 'created': True, 'name': name, 'pin': pin,
+                'points': init_pts, 'free_moves': init_free, 'pin_claimed': 0
+            })
 
         new_pts = u['points']
         new_free = u['free_moves']
@@ -326,7 +362,10 @@ def api_yoyo_sync():
             (new_pts, new_free, u['id'])
         )
         conn.commit()
-        return jsonify({'ok': True, 'created': False, 'name': name, 'pin': u['pin'], 'points': new_pts, 'free_moves': new_free})
+        return jsonify({
+            'ok': True, 'created': False, 'name': name, 'pin': u['pin'],
+            'points': new_pts, 'free_moves': new_free, 'pin_claimed': int(u['pin_claimed'] or 0)
+        })
 
 
 # --- 対局処理 ---
