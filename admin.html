@@ -65,7 +65,7 @@
     button.sub { background: #4b5563; }
     button.danger { background: var(--danger); }
     button.small { padding: 5px 8px; font-size: 12px; }
-    .msg { font-size: 13px; color: var(--danger); margin-top: 8px; min-height: 18px; }
+    .msg { font-size: 13px; color: var(--danger); margin-top: 8px; min-height: 18px; font-weight: 700; }
     .ok { color: #059669; }
     table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
     th, td { border-bottom: 1px solid #e5e7eb; padding: 6px 4px; text-align: left; }
@@ -101,6 +101,7 @@
           <button class="danger" onclick="doReset()">盤面リセット</button>
           <button class="sub" onclick="doAdminLogout()">ログアウト</button>
         </div>
+        <div class="msg" id="adminMsg"></div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -116,7 +117,7 @@
           </table>
         </div>
       </div>
-      <div class="msg" id="adminMsg"></div>
+      <div class="msg" id="loginMsg"></div>
     </div>
   </div>
 
@@ -133,8 +134,8 @@
       if (!res.ok) throw new Error(data.error || 'エラーが発生しました');
       return data;
     }
-    function setMsg(text, isOk = false) {
-      const el = document.getElementById('adminMsg');
+    function setMsg(text, isOk = false, targetId = 'adminMsg') {
+      const el = document.getElementById(targetId);
       el.textContent = text;
       el.className = isOk ? 'msg ok' : 'msg';
     }
@@ -186,10 +187,11 @@
       const password = document.getElementById('adminPw').value;
       try {
         await api('/api/admin/login', 'POST', { password });
-        setMsg('管理者ログイン完了', true);
+        setMsg('', false, 'loginMsg');
+        setMsg('管理者ログイン完了', true, 'adminMsg');
         await fetchState();
         loadAdminUsers();
-      } catch (e) { setMsg(e.message); }
+      } catch (e) { setMsg(e.message, false, 'loginMsg'); }
     }
     async function doAdminLogout() {
       await api('/api/admin/logout', 'POST');
@@ -202,30 +204,38 @@
         tb.innerHTML = '';
         for (const u of data.users) {
           const tr = document.createElement('tr');
+          const safeName = escapeHtml(u.name);
+          const jsName = JSON.stringify(u.name);
           tr.innerHTML = `
-            <td>${escapeHtml(u.name)}</td>
+            <td>${safeName}</td>
             <td><span class="pin-badge">${u.pin}</span></td>
             <td>${u.points}</td>
             <td>${u.free_moves}</td>
             <td style="white-space:nowrap;">
-              <button class="small" onclick="updateUser(${u.id}, 500, 0)">+500pt</button>
-              <button class="small sub" onclick="updateUser(${u.id}, 0, 1)">+1無料</button>
+              <button class="small" onclick="updateUser(${u.id}, 500, 0, ${jsName})">+500pt</button>
+              <button class="small sub" onclick="updateUser(${u.id}, 0, 1, ${jsName})">+1無料</button>
             </td>
           `;
           tb.appendChild(tr);
         }
       } catch (e) { setMsg(e.message); }
     }
-    async function updateUser(id, add_points, add_free) {
+    async function updateUser(id, add_points, add_free, name = '') {
       try {
         await api('/api/admin/user/update', 'POST', { id, add_points, add_free });
-        loadAdminUsers();
+        await loadAdminUsers();
+        if (add_free > 0) {
+          setMsg(`${name}さんに無料枠を与えました（+${add_free}回）`, true);
+        } else if (add_points > 0) {
+          setMsg(`${name}さんに+${add_points}pt付与しました`, true);
+        }
       } catch (e) { setMsg(e.message); }
     }
     async function doReset() {
       if (!confirm('盤面をリセットしますか？')) return;
       try {
         await api('/api/admin/reset', 'POST');
+        setMsg('盤面をリセットしました。', true);
         await fetchState();
       } catch (e) { setMsg(e.message); }
     }
