@@ -25,7 +25,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
     }
     .wrap {
-      max-width: 960px;
+      max-width: 920px;
       margin: 0 auto;
       display: grid;
       grid-template-columns: 1fr;
@@ -50,24 +50,9 @@
       font-size: 14px;
       margin-bottom: 12px;
     }
-    .scores {
-      display: flex;
-      gap: 12px;
-      margin-bottom: 12px;
-      font-weight: 700;
-      font-size: 14px;
-    }
-    .pill {
-      flex: 1;
-      text-align: center;
-      padding: 8px;
-      border-radius: 10px;
-      background: #f3f4f6;
-    }
-    .pill.active {
-      background: #dbeafe;
-      border: 2px solid var(--board-border);
-    }
+    .scores { display: flex; gap: 12px; margin-bottom: 12px; font-weight: 700; font-size: 14px; }
+    .pill { flex: 1; text-align: center; padding: 8px; border-radius: 10px; background: #f3f4f6; }
+    .pill.active { background: #dbeafe; border: 2px solid var(--board-border); }
     .board {
       display: grid;
       grid-template-columns: repeat(8, 1fr);
@@ -96,22 +81,11 @@
       border-radius: 50%;
       background: rgba(37, 99, 235, 0.35);
     }
-    .stone {
-      width: 78%;
-      height: 78%;
-      border-radius: 50%;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
-    }
+    .stone { width: 78%; height: 78%; border-radius: 50%; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28); }
     .stone.B { background: #111827; }
     .stone.W { background: #ffffff; border: 1px solid #cbd5e1; }
     label { display: block; font-size: 12px; color: var(--sub); margin: 8px 0 4px; }
-    input {
-      width: 100%;
-      padding: 9px 10px;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      font-size: 14px;
-    }
+    input { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
     .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
     button {
       border: none;
@@ -124,30 +98,9 @@
       color: #fff;
     }
     button.sub { background: #4b5563; }
-    button.danger { background: var(--danger); }
-    button.small { padding: 5px 8px; font-size: 12px; }
     .msg { font-size: 13px; color: var(--danger); margin-top: 8px; min-height: 18px; }
     .ok { color: #059669; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 10px;
-      font-size: 12px;
-    }
-    th, td {
-      border-bottom: 1px solid #e5e7eb;
-      padding: 6px 4px;
-      text-align: left;
-    }
-    th { color: var(--sub); }
-    .pin-badge {
-      font-family: monospace;
-      font-weight: 700;
-      background: #f3f4f6;
-      padding: 2px 6px;
-      border-radius: 6px;
-    }
-    .table-wrap { overflow-x: auto; }
+    .pin-badge { font-family: monospace; font-weight: 700; background: #f3f4f6; padding: 2px 6px; border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -156,78 +109,39 @@
       <h1>ヨーヨーオセロ</h1>
       <div class="status" id="statusMsg">読み込み中...</div>
       <div class="scores">
-        <div class="pill" id="pillB">● 黒（あなた）：<span id="cntB">2</span></div>
+        <div class="pill" id="pillB">● 黒（配信主）：<span id="cntB">2</span></div>
         <div class="pill" id="pillW">○ 白（みんな）：<span id="cntW">2</span></div>
       </div>
       <div class="board" id="board"></div>
     </div>
 
-    <div style="display:flex; flex-direction:column; gap:16px;">
-      <!-- リスナー参加カード -->
-      <div class="card">
-        <h2>白（みんな）として参加する</h2>
-        <div id="userLoggedOut">
-          <label>ニックネーム</label>
-          <input id="inName" placeholder="例：ヨヨリスナー" />
-          <label>4桁PIN（新規登録で空欄にすると重複しない4桁を自動発行）</label>
-          <input id="inPin" maxlength="4" inputmode="numeric" placeholder="例：1234" />
-          <div class="btn-row">
-            <button onclick="doRegister()">新規参加（登録）</button>
-            <button class="sub" onclick="doLogin()">ログイン</button>
-          </div>
+    <div class="card">
+      <h2>白（みんな）として参加する</h2>
+      <div id="userLoggedOut">
+        <label>ニックネーム</label>
+        <input id="inName" placeholder="例：ヨヨリスナー" />
+        <label>4桁PIN（新規登録で空欄にすると重複しない4桁を自動発行）</label>
+        <input id="inPin" maxlength="4" inputmode="numeric" placeholder="例：1234" />
+        <div class="btn-row">
+          <button onclick="doRegister()">新規参加（登録）</button>
+          <button class="sub" onclick="doLogin()">ログイン</button>
         </div>
-        <div id="userLoggedIn" style="display:none;">
-          <div style="font-size:14px; line-height:1.8;">
-            ログイン中：<strong id="uName"></strong>（PIN：<span class="pin-badge" id="uPin"></span>）<br />
-            所持ポイント：<strong id="uPoints">0</strong> pt ／ 無料枠：<strong id="uFree">0</strong> 回<br />
-            <span style="font-size:12px; color:var(--sub);">※白の番で打つと無料枠を優先消費、なければ100pt消費します。</span>
-          </div>
-          <div class="btn-row">
-            <button class="sub" onclick="doLogout()">ログアウト</button>
-          </div>
-        </div>
-        <div class="msg" id="userMsg"></div>
       </div>
-
-      <!-- 管理者カード -->
-      <div class="card">
-        <h2>管理者（黒・あなた専用）</h2>
-        <div id="adminLoggedOut">
-          <label>管理者パスワード</label>
-          <input id="adminPw" type="password" placeholder="管理者パスワード" />
-          <div class="btn-row">
-            <button onclick="doAdminLogin()">管理者ログイン</button>
-          </div>
+      <div id="userLoggedIn" style="display:none;">
+        <div style="font-size:14px; line-height:1.8;">
+          ログイン中：<strong id="uName"></strong>（PIN：<span class="pin-badge" id="uPin"></span>）<br />
+          所持ポイント：<strong id="uPoints">0</strong> pt ／ 無料枠：<strong id="uFree">0</strong> 回<br />
+          <span style="font-size:12px; color:var(--sub);">※白の番で打つと無料枠を優先消費、なければ100pt消費します。</span>
         </div>
-        <div id="adminLoggedIn" style="display:none;">
-          <div class="btn-row">
-            <button class="sub" onclick="loadAdminUsers()">一覧を更新</button>
-            <button class="danger" onclick="doReset()">盤面リセット</button>
-            <button class="sub" onclick="doAdminLogout()">ログアウト</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ニックネーム</th>
-                  <th>PIN</th>
-                  <th>pt</th>
-                  <th>無料</th>
-                  <th>付与</th>
-                </tr>
-              </thead>
-              <tbody id="adminUsersBody"></tbody>
-            </table>
-          </div>
+        <div class="btn-row">
+          <button class="sub" onclick="doLogout()">ログアウト</button>
         </div>
-        <div class="msg" id="adminMsg"></div>
       </div>
+      <div class="msg" id="userMsg"></div>
     </div>
   </div>
 
   <script>
-    let currentState = null;
-
     async function api(url, method = 'GET', body = null) {
       const opts = { method, headers: {} };
       if (body) {
@@ -239,177 +153,80 @@
       if (!res.ok) throw new Error(data.error || 'エラーが発生しました');
       return data;
     }
-
-    function setMsg(id, text, isOk = false) {
-      const el = document.getElementById(id);
+    function setMsg(text, isOk = false) {
+      const el = document.getElementById('userMsg');
       el.textContent = text;
       el.className = isOk ? 'msg ok' : 'msg';
     }
-
     async function fetchState() {
       try {
         const s = await api('/api/state');
-        currentState = s;
-        render(s);
-      } catch (e) {
-        console.error(e);
-      }
-    }
+        document.getElementById('statusMsg').textContent = s.message;
+        document.getElementById('cntB').textContent = s.counts.B;
+        document.getElementById('cntW').textContent = s.counts.W;
+        document.getElementById('pillB').className = 'pill' + (s.turn === 'B' ? ' active' : '');
+        document.getElementById('pillW').className = 'pill' + (s.turn === 'W' ? ' active' : '');
 
-    function render(s) {
-      document.getElementById('statusMsg').textContent = s.message;
-      document.getElementById('cntB').textContent = s.counts.B;
-      document.getElementById('cntW').textContent = s.counts.W;
-      document.getElementById('pillB').className = 'pill' + (s.turn === 'B' ? ' active' : '');
-      document.getElementById('pillW').className = 'pill' + (s.turn === 'W' ? ' active' : '');
-
-      const validSet = new Set(s.valid_moves.map(m => `${m[0]},${m[1]}`));
-      const boardEl = document.getElementById('board');
-      boardEl.innerHTML = '';
-      for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-          const cell = document.createElement('div');
-          cell.className = 'cell' + (validSet.has(`${r},${c}`) ? ' hint' : '');
-          cell.onclick = () => makeMove(r, c);
-          const v = s.board[r][c];
-          if (v === 'B' || v === 'W') {
-            const st = document.createElement('div');
-            st.className = 'stone ' + v;
-            cell.appendChild(st);
+        const validSet = new Set(s.valid_moves.map(m => `${m[0]},${m[1]}`));
+        const boardEl = document.getElementById('board');
+        boardEl.innerHTML = '';
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell' + (validSet.has(`${r},${c}`) ? ' hint' : '');
+            cell.onclick = () => makeMove(r, c);
+            const v = s.board[r][c];
+            if (v === 'B' || v === 'W') {
+              const st = document.createElement('div');
+              st.className = 'stone ' + v;
+              cell.appendChild(st);
+            }
+            boardEl.appendChild(cell);
           }
-          boardEl.appendChild(cell);
         }
-      }
-
-      if (s.user) {
-        document.getElementById('userLoggedOut').style.display = 'none';
-        document.getElementById('userLoggedIn').style.display = 'block';
-        document.getElementById('uName').textContent = s.user.name;
-        document.getElementById('uPin').textContent = s.user.pin;
-        document.getElementById('uPoints').textContent = s.user.points;
-        document.getElementById('uFree').textContent = s.user.free_moves;
-      } else {
-        document.getElementById('userLoggedOut').style.display = 'block';
-        document.getElementById('userLoggedIn').style.display = 'none';
-      }
-
-      if (s.is_admin) {
-        document.getElementById('adminLoggedOut').style.display = 'none';
-        document.getElementById('adminLoggedIn').style.display = 'block';
-      } else {
-        document.getElementById('adminLoggedOut').style.display = 'block';
-        document.getElementById('adminLoggedIn').style.display = 'none';
-      }
+        if (s.user) {
+          document.getElementById('userLoggedOut').style.display = 'none';
+          document.getElementById('userLoggedIn').style.display = 'block';
+          document.getElementById('uName').textContent = s.user.name;
+          document.getElementById('uPin').textContent = s.user.pin;
+          document.getElementById('uPoints').textContent = s.user.points;
+          document.getElementById('uFree').textContent = s.user.free_moves;
+        } else {
+          document.getElementById('userLoggedOut').style.display = 'block';
+          document.getElementById('userLoggedIn').style.display = 'none';
+        }
+      } catch (e) { console.error(e); }
     }
-
     async function makeMove(r, c) {
-      setMsg('userMsg', '');
+      setMsg('');
       try {
         await api('/api/move', 'POST', { r, c });
         await fetchState();
-        if (currentState && currentState.is_admin) loadAdminUsers();
-      } catch (e) {
-        setMsg('userMsg', e.message);
-      }
+      } catch (e) { setMsg(e.message); }
     }
-
     async function doRegister() {
       const name = document.getElementById('inName').value.trim();
       const pin = document.getElementById('inPin').value.trim();
       try {
         const res = await api('/api/register', 'POST', { name, pin });
-        setMsg('userMsg', `登録完了！あなたの4桁PINは「${res.pin}」です。`, true);
+        setMsg(`登録完了！あなたの4桁PINは「${res.pin}」です。`, true);
         await fetchState();
-      } catch (e) {
-        setMsg('userMsg', e.message);
-      }
+      } catch (e) { setMsg(e.message); }
     }
-
     async function doLogin() {
       const name = document.getElementById('inName').value.trim();
       const pin = document.getElementById('inPin').value.trim();
       try {
         await api('/api/login', 'POST', { name, pin });
-        setMsg('userMsg', 'ログインしました！', true);
+        setMsg('ログインしました！', true);
         await fetchState();
-      } catch (e) {
-        setMsg('userMsg', e.message);
-      }
+      } catch (e) { setMsg(e.message); }
     }
-
     async function doLogout() {
       await api('/api/logout', 'POST');
-      setMsg('userMsg', 'ログアウトしました。', true);
+      setMsg('ログアウトしました。', true);
       await fetchState();
     }
-
-    async function doAdminLogin() {
-      const password = document.getElementById('adminPw').value;
-      try {
-        await api('/api/admin/login', 'POST', { password });
-        setMsg('adminMsg', '管理者ログイン完了', true);
-        await fetchState();
-        loadAdminUsers();
-      } catch (e) {
-        setMsg('adminMsg', e.message);
-      }
-    }
-
-    async function doAdminLogout() {
-      await api('/api/admin/logout', 'POST');
-      await fetchState();
-    }
-
-    async function loadAdminUsers() {
-      try {
-        const data = await api('/api/admin/users');
-        const tb = document.getElementById('adminUsersBody');
-        tb.innerHTML = '';
-        for (const u of data.users) {
-          const tr = document.createElement('tr');
-          tr.innerHTML = `
-            <td>${escapeHtml(u.name)}</td>
-            <td><span class="pin-badge">${u.pin}</span></td>
-            <td>${u.points}</td>
-            <td>${u.free_moves}</td>
-            <td style="white-space:nowrap;">
-              <button class="small" onclick="updateUser(${u.id}, 500, 0)">+500pt</button>
-              <button class="small sub" onclick="updateUser(${u.id}, 0, 1)">+1無料</button>
-            </td>
-          `;
-          tb.appendChild(tr);
-        }
-      } catch (e) {
-        setMsg('adminMsg', e.message);
-      }
-    }
-
-    async function updateUser(id, add_points, add_free) {
-      try {
-        await api('/api/admin/user/update', 'POST', { id, add_points, add_free });
-        loadAdminUsers();
-        fetchState();
-      } catch (e) {
-        setMsg('adminMsg', e.message);
-      }
-    }
-
-    async function doReset() {
-      if (!confirm('盤面をリセットしますか？')) return;
-      try {
-        await api('/api/admin/reset', 'POST');
-        await fetchState();
-      } catch (e) {
-        setMsg('adminMsg', e.message);
-      }
-    }
-
-    function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, m => ({
-        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-      }[m]));
-    }
-
     fetchState();
     setInterval(fetchState, 2000);
   </script>
