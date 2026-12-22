@@ -101,7 +101,6 @@
           <button class="danger" onclick="doReset()">盤面リセット</button>
           <button class="sub" onclick="doAdminLogout()">ログアウト</button>
         </div>
-        <div class="msg" id="adminMsg"></div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -117,7 +116,7 @@
           </table>
         </div>
       </div>
-      <div class="msg" id="loginMsg"></div>
+      <div class="msg" id="adminMsg"></div>
     </div>
   </div>
 
@@ -134,8 +133,8 @@
       if (!res.ok) throw new Error(data.error || 'エラーが発生しました');
       return data;
     }
-    function setMsg(text, isOk = false, targetId = 'adminMsg') {
-      const el = document.getElementById(targetId);
+    function setMsg(text, isOk = false) {
+      const el = document.getElementById('adminMsg');
       el.textContent = text;
       el.className = isOk ? 'msg ok' : 'msg';
     }
@@ -187,11 +186,10 @@
       const password = document.getElementById('adminPw').value;
       try {
         await api('/api/admin/login', 'POST', { password });
-        setMsg('', false, 'loginMsg');
-        setMsg('管理者ログイン完了', true, 'adminMsg');
+        setMsg('管理者ログイン完了', true);
         await fetchState();
         loadAdminUsers();
-      } catch (e) { setMsg(e.message, false, 'loginMsg'); }
+      } catch (e) { setMsg(e.message); }
     }
     async function doAdminLogout() {
       await api('/api/admin/logout', 'POST');
@@ -204,18 +202,40 @@
         tb.innerHTML = '';
         for (const u of data.users) {
           const tr = document.createElement('tr');
-          const safeName = escapeHtml(u.name);
-          const jsName = JSON.stringify(u.name);
-          tr.innerHTML = `
-            <td>${safeName}</td>
-            <td><span class="pin-badge">${u.pin}</span></td>
-            <td>${u.points}</td>
-            <td>${u.free_moves}</td>
-            <td style="white-space:nowrap;">
-              <button class="small" onclick="updateUser(${u.id}, 500, 0, ${jsName})">+500pt</button>
-              <button class="small sub" onclick="updateUser(${u.id}, 0, 1, ${jsName})">+1無料</button>
-            </td>
-          `;
+
+          const tdName = document.createElement('td');
+          tdName.textContent = u.name;
+
+          const tdPin = document.createElement('td');
+          const pinSpan = document.createElement('span');
+          pinSpan.className = 'pin-badge';
+          pinSpan.textContent = u.pin;
+          tdPin.appendChild(pinSpan);
+
+          const tdPts = document.createElement('td');
+          tdPts.textContent = u.points;
+
+          const tdFree = document.createElement('td');
+          tdFree.textContent = u.free_moves;
+
+          const tdAct = document.createElement('td');
+          tdAct.style.whiteSpace = 'nowrap';
+
+          const btnPt = document.createElement('button');
+          btnPt.className = 'small';
+          btnPt.textContent = '+500pt';
+          btnPt.addEventListener('click', () => updateUser(u.id, 500, 0, u.name));
+
+          const btnFree = document.createElement('button');
+          btnFree.className = 'small sub';
+          btnFree.textContent = '+1無料';
+          btnFree.addEventListener('click', () => updateUser(u.id, 0, 1, u.name));
+
+          tdAct.appendChild(btnPt);
+          tdAct.appendChild(document.createTextNode(' '));
+          tdAct.appendChild(btnFree);
+
+          tr.append(tdName, tdPin, tdPts, tdFree, tdAct);
           tb.appendChild(tr);
         }
       } catch (e) { setMsg(e.message); }
@@ -238,9 +258,6 @@
         setMsg('盤面をリセットしました。', true);
         await fetchState();
       } catch (e) { setMsg(e.message); }
-    }
-    function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
     }
     fetchState();
     setInterval(fetchState, 2000);
