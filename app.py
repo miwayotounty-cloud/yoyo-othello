@@ -7,6 +7,7 @@ from flask import Flask, jsonify, request, send_from_directory, session
 app = Flask(__name__, static_folder='.')
 app.secret_key = os.environ.get('SECRET_KEY', 'yoyo-othello-secret-change-me')
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'yoyo-admin')
+YOYO_API_KEY = os.environ.get('YOYO_API_KEY', 'yoyo-sync-key-change-me')
 DB_PATH = os.environ.get('DB_PATH', 'othello.db')
 COST_PER_MOVE = 100
 
@@ -50,7 +51,6 @@ def init_db():
 
 
 def initial_board_str():
-    # '.' = empty, 'B' = black (admin), 'W' = white (listeners)
     b = [['.' for _ in range(8)] for _ in range(8)]
     b[3][3] = 'W'
     b[3][4] = 'B'
@@ -119,11 +119,18 @@ def generate_unique_pin(conn):
     return None
 
 
+# --- ページ分離 ---
 @app.route('/')
-def index():
+def index_listener():
     return send_from_directory('.', 'index.html')
 
 
+@app.route('/admin')
+def index_admin():
+    return send_from_directory('.', 'admin.html')
+
+
+# --- 状態取得 ---
 @app.route('/api/state', methods=['GET'])
 def api_state():
     with get_db() as conn:
@@ -153,6 +160,7 @@ def api_state():
         })
 
 
+# --- リスナー登録・ログイン ---
 @app.route('/api/register', methods=['POST'])
 def api_register():
     data = request.get_json(force=True)
@@ -210,6 +218,7 @@ def api_logout():
     return jsonify({'ok': True})
 
 
+# --- 管理者認証・操作 ---
 @app.route('/api/admin/login', methods=['POST'])
 def api_admin_login():
     data = request.get_json(force=True)
@@ -273,6 +282,54 @@ def api_admin_reset():
     return jsonify({'ok': True})
 
 
+# --- ヨヨ（yoyo-iriam.py）直接連携用API ---
+@app.route('/api/yoyo/sync', methods=['POST'])
+def api_yoyo_sync():
+    api_key = request.headers.get('X-API-Key') or ''
+    if api_key != YOYO_API_KEY:
+        return jsonify({'error': 'APIキーが正しくありません。'}), 401
+
+    data = request.get_json(force=True)
+    name = (data.get('name') or '').strip()
+    if not name:
+        return jsonify({'error': 'name は必須です。'}), 400
+
+    # mode: 'add'（加算）または 'set'（上書き）
+    mode = data.get('mode', 'add')
+    points = data.get('points')
+    free_moves = data.get('free_moves')
+
+    with lock, get_db() as conn:
+        u = conn.execute('SELECT * FROM users WHERE name = ?', (name,)).fetchone()
+        if not u:
+            pin = generate_unique_pin(conn)
+            if not pin:
+                return jsonify({'error': 'PINの空きがありません。'}), 500
+            init_pts = max(0, int(points or 0))
+            init_free = max(0, int(free_moves or 0))
+            conn.execute(
+                'INSERT INTO users (name, pin, points, free_moves) VALUES (?, ?, ?, ?)',
+                (name, pin, init_pts, init_free)
+            )
+            conn.commit()
+            return jsonify({'ok': True, 'created': True, 'name': name, 'pin': pin, 'points': init_pts, 'free_moves': init_free})
+
+        new_pts = u['points']
+        new_free = u['free_moves']
+        if points is not None:
+            new_pts = max(0, int(points) if mode == 'set' else u['points'] + int(points))
+        if free_moves is not None:
+            new_free = max(0, int(free_moves) if mode == 'set' else u['free_moves'] + int(free_moves))
+
+        conn.execute(
+            'UPDATE users SET points = ?, free_moves = ? WHERE id = ?',
+            (new_pts, new_free, u['id'])
+        )
+        conn.commit()
+        return jsonify({'ok': True, 'created': False, 'name': name, 'pin': u['pin'], 'points': new_pts, 'free_moves': new_free})
+
+
+# --- 対局処理 ---
 @app.route('/api/move', methods=['POST'])
 def api_move():
     data = request.get_json(force=True)
